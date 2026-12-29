@@ -915,3 +915,64 @@ ${media}/harbor-2.mkv
   assert.equal(details.episodes[1][0].info.duration_secs, 2700);
   assert.equal(await (await req(playPath('series', 'viewer', details.episodes[1][1].id, details.episodes[1][1].container_extension))).text(), movie.toString());
 });
+
+test('CloudStream servers and bridge manifests become Xtream catalogs, while plugin repositories are rejected', async t => {
+  const linkData = [];
+  const media = await fixture(t, {
+    '/cs/providers': (req, res) => {
+      assert.equal(req.headers.authorization, 'Bearer fixture-token');
+      res.end(JSON.stringify([{ name: 'Example' }, { name: 'Other' }]));
+    },
+    '/cs/providers/Example/main-pages': () => [{ name: 'Latest', data: 'latest' }],
+    '/cs/providers/Example/main-page': (_req, _res, query) => {
+      assert.equal(query.get('page'), '1');
+      assert.equal(query.get('data'), 'latest');
+      return { hasNext: false, items: [{ name: 'Latest', list: [
+        { name: 'Harbor', url: 'https://source.example/harbor', type: 'TvSeries' },
+        { name: 'Film', url: 'https://source.example/film', type: 'Movie', duration: 90 },
+        { name: 'Ignored', url: 'https://source.example/other', type: 'NSFW' },
+      ] }] };
+    },
+    '/cs/providers/Example/load': (_req, _res, query) => query.get('url') === 'https://source.example/harbor'
+      ? { type: 'TvSeries', episodes: { Subbed: [{ data: 'pilot-data', name: 'Pilot', season: 1, episode: 1 }] } }
+      : { type: 'Movie', dataUrl: 'film-data', duration: 90 },
+    '/cs/providers/Example/links': (req, res) => {
+      let raw = '';
+      req.on('data', chunk => { raw += chunk; });
+      req.on('end', () => {
+        const body = JSON.parse(raw);
+        linkData.push(body.data);
+        const url = body.data === 'film-data' ? `${media}/film.mp4` : `${media}/pilot.mp4`;
+        res.end(JSON.stringify([{ url, referer: 'https://source.example/' }]));
+      });
+    },
+    '/bridge/manifest.json': () => ({ id: 'cloudstream-bridge', catalogs: [{ type: 'movie', id: 'films', name: 'Bridge films' }] }),
+    '/bridge/catalog/movie/films.json': () => ({ metas: [{ id: 'bridge-film', name: 'Bridge Film' }] }),
+    '/bridge/stream/movie/bridge-film.json': () => ({ streams: [{ url: `${media}/bridge.mp4` }] }),
+    '/film.mp4': (req, res) => {
+      assert.equal(req.headers.referer, 'https://source.example/');
+      res.end('film');
+    },
+    '/pilot.mp4': (_req, res) => void res.end('pilot'),
+    '/bridge.mp4': (_req, res) => void res.end('bridge'),
+  });
+  const { add, adminReq, user, player, req, playPath } = await start(t);
+  assert.equal((await adminReq('sources', 'POST', { name: 'Repo', type: 'cloudstream',
+    config: { url: 'https://plugins.example/repo.json' } })).status, 400);
+  const source = await add('cloudstream', { url: `${media}/cs`, password: 'fixture-token', provider: 'Example',
+    allowPrivate: true, limit: 20 }, 'CloudStream');
+  const bridge = await add('cloudstream', { url: `${media}/bridge/manifest.json`, allowPrivate: true }, 'Bridge');
+  await user('viewer', [source, bridge]);
+  const films = await (await player('viewer', 'get_vod_streams')).json();
+  assert.deepEqual(films.map(row => row.name).sort(), ['Bridge Film', 'Film']);
+  const film = films.find(row => row.name === 'Film');
+  const info = await (await player('viewer', 'get_vod_info', { vod_id: film.stream_id })).json();
+  assert.equal(info.info.duration_secs, 5400);
+  assert.equal(await (await req(playPath('movie', 'viewer', film.stream_id, 'mp4'))).text(), 'film');
+  const [show] = await (await player('viewer', 'get_series')).json();
+  assert.equal(show.name, 'Harbor');
+  const details = await (await player('viewer', 'get_series_info', { series_id: show.series_id })).json();
+  assert.equal(details.episodes[1][0].title, 'Pilot');
+  assert.equal(await (await req(playPath('series', 'viewer', details.episodes[1][0].id, 'mp4'))).text(), 'pilot');
+  assert.deepEqual(linkData.sort(), ['film-data', 'pilot-data']);
+});

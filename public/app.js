@@ -252,6 +252,9 @@ function renderFields(values = {}, storedSecrets = []) {
   if (adapter.id === 'm3u') rows.push(el('p',
     'Live channels and Movies put every playlist row in that catalog. Series groups titles such as Show S01E02 into shows with episodes. Detect automatically uses those episode titles, then treats .mp4 and .mkv files as movies and other entries as live channels.',
     'muted'));
+  if (adapter.id === 'cloudstream') rows.push(el('p',
+    'Enter the URL of a running CloudStream server, or the manifest.json URL of a Stremio-compatible CloudStream bridge. A repository of .cs3 plugin files cannot be run here; install those plugins in the CloudStream server first.',
+    'muted'));
   $('source-fields').replaceChildren(...rows);
 }
 
