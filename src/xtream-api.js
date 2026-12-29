@@ -31,7 +31,8 @@ function rowInfo(base, user, pass, row, num) {
     cast: '', director: '', releaseDate: '', backdrop_path: [], youtube_trailer: '', episode_run_time: '' };
   return { ...common, stream_id: id, stream_type: row.kind === 'movie' ? 'movie' : 'live', stream_icon: cover,
     added: '0', custom_sid: '', direct_source: '', ...(row.kind === 'live' ? { epg_channel_id: tvId(row),
-      tv_archive: 0, tv_archive_duration: 0, is_adult: 0 } : { container_extension: data.ext,
+      tv_archive: data.tvArchive ? 1 : 0, tv_archive_duration: data.tvArchive ? Number(data.tvArchiveDuration) || 0 : 0,
+      is_adult: 0 } : { container_extension: data.ext,
       rating: String(data.rating || '0'), rating_5based: describe(data).rating_5based }) };
 }
 

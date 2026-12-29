@@ -263,7 +263,7 @@ test('Xtream upstream catalogs, episode proxy, guide mapping and durable IDs', a
       assert.equal(await (await first.req(first.playPath('series', 'viewer', episode.id, 'mkv'))).text(), 'episode');
       const epg = await (await first.player('viewer', 'get_short_epg', { stream_id: channel.stream_id })).json();
       assert.equal(epg.epg_listings[0].channel_id, `${source}:station`);
-      assert.equal(epg.epg_listings[0].has_archive, 0);
+      assert.equal(epg.epg_listings[0].has_archive, 1);
       await first.close();
       const second = await start(t, { database });
       try {
@@ -975,4 +975,62 @@ test('CloudStream servers and bridge manifests become Xtream catalogs, while plu
   assert.equal(details.episodes[1][0].title, 'Pilot');
   assert.equal(await (await req(playPath('series', 'viewer', details.episodes[1][0].id, 'mp4'))).text(), 'pilot');
   assert.deepEqual(linkData.sort(), ['film-data', 'pilot-data']);
+});
+
+test('Xtream catch-up archives are advertised and played through timeshift URLs', async t => {
+  const hits = [];
+  const started = Math.floor(Date.UTC(2026, 11, 28, 18, 0, 0) / 1000);
+  const upstream = await fixture(t, {
+    '/player_api.php': (_req, _res, query) => ({
+      '': { user_info: { auth: 1 }, server_info: { timezone: 'Europe/Athens' } },
+      get_live_categories: [{ category_id: '1', category_name: 'Channels' }],
+      get_live_streams: [
+        { stream_id: 1, category_id: '1', name: 'Archive News', epg_channel_id: 'news', tv_archive: 1, tv_archive_duration: 7 },
+        { stream_id: 2, category_id: '1', name: 'Live Only', tv_archive: 0, tv_archive_duration: 0 },
+      ],
+      get_simple_data_table: { epg_listings: [{
+        title: 'VGVzdA==', channel_id: 'news', start_timestamp: started, stop_timestamp: started + 3600, has_archive: 1,
+      }] },
+      get_short_epg: { epg_listings: [{ title: 'VGVzdA==', channel_id: 'news', has_archive: '1' }] },
+    })[query.get('action') || ''],
+    '/timeshift/owner/secret/60/2026-12-28:20-00/1.ts': (_req, res) => {
+      hits.push('archive');
+      res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end('catchup');
+    },
+  });
+  const { add, user, player, req, playPath, admin } = await start(t);
+  const source = await add('xtream', { url: upstream, username: 'owner', password: 'secret',
+    content: 'live', allowPrivate: true });
+  const live = await add('m3u', { mode: 'live', allowPrivate: true,
+    playlist: '#EXTM3U\n#EXTINF:-1,Plain\nhttp://127.0.0.1/plain.ts\n' }, 'Playlist');
+  await user('viewer', [source, live]);
+  await user('isolated', []);
+  const channels = await (await player('viewer', 'get_live_streams')).json();
+  const archive = channels.find(row => row.name === 'Archive News');
+  const plain = channels.find(row => row.name === 'Live Only');
+  const playlist = channels.find(row => row.name === 'Plain');
+  assert.equal(archive.tv_archive, 1);
+  assert.equal(archive.tv_archive_duration, 7);
+  assert.equal(plain.tv_archive, 0);
+  assert.equal(playlist.tv_archive, 0);
+  const table = await (await player('viewer', 'get_simple_data_table', { stream_id: archive.stream_id })).json();
+  assert.equal(table.epg_listings[0].has_archive, 1);
+  const short = await (await player('viewer', 'get_short_epg', { stream_id: archive.stream_id })).json();
+  assert.equal(short.epg_listings[0].has_archive, 1);
+  const path = `/timeshift/viewer/${encodeURIComponent(playerPassword)}/60/2026-12-28:18-00/${archive.stream_id}.ts`;
+  assert.equal(await (await req(path)).text(), 'catchup');
+  const php = await req('/streaming/timeshift.php?' + new URLSearchParams({
+    username: 'viewer', password: playerPassword, stream: String(archive.stream_id), start: String(started), duration: '3600',
+  }));
+  assert.equal(await php.text(), 'catchup');
+  assert.deepEqual(hits, ['archive', 'archive']);
+  assert.equal((await req(`/timeshift/viewer/${encodeURIComponent(playerPassword)}/60/2026-12-28:18-00/${plain.stream_id}.ts`)).status, 404);
+  assert.equal((await req(`/timeshift/viewer/${encodeURIComponent(playerPassword)}/60/2026-12-28:18-00/${playlist.stream_id}.ts`)).status, 404);
+  assert.equal((await req(`/timeshift/isolated/${encodeURIComponent(playerPassword)}/60/2026-12-28:18-00/${archive.stream_id}.ts`)).status, 404);
+  assert.equal((await req(`/timeshift/viewer/${encodeURIComponent(playerPassword)}/60/not-a-time/${archive.stream_id}.ts`)).status, 400);
+  await admin('settings', 'PUT', { playbackMode: 'direct' });
+  const redirect = await req(path, { redirect: 'manual' });
+  assert.equal(redirect.status, 307);
+  assert.equal(redirect.headers.get('location'), `${upstream}/timeshift/owner/secret/60/2026-12-28:20-00/1.ts`);
+  assert.equal(await (await req(playPath('live', 'viewer', archive.stream_id, 'ts'), { redirect: 'manual' })).status, 307);
 });

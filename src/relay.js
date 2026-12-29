@@ -135,7 +135,7 @@ export function createRelay(store, adapters) {
   }
 
   return {
-    async entry(req, res, account, entry, art = false) {
+    async entry(req, res, account, entry, art = false, override = null) {
       const source = store.source(entry.source);
       if (!source) throw new HttpError(404, 'Source not found');
       const adapter = adapters.get(source.type);
@@ -144,7 +144,7 @@ export function createRelay(store, adapters) {
           store.source(entry.source)?.version !== source.version) throw new HttpError(404, 'Media no longer available');
       };
       const direct = !art && store.playbackMode() === 'direct';
-      const verifiedSource = !art && !entry.data.url && store.isPlaybackFiltered(entry.source);
+      const verifiedSource = !art && !override && !entry.data.url && store.isPlaybackFiltered(entry.source);
       const verifyOnResolve = direct && verifiedSource;
       const send = async (selected, startupMs, signal) => {
         const url = webURL(selected.url);
@@ -161,7 +161,7 @@ export function createRelay(store, adapters) {
           sourceVersion: source.version, headerOrigin: url.origin, headers };
         return relay(req, res, source, ctx, url, art ? 'art' : 'media', entry.data.ext, startupMs);
       };
-      let selected = { url: art ? entry.data.icon : entry.data.url };
+      let selected = override || { url: art ? entry.data.icon : entry.data.url };
       if (!selected.url && !art && (direct || verifiedSource || entry.kind === 'episode') && adapter?.playbackCandidates) {
         const deadline = Date.now() + playbackDeadlineMs;
         const client = new AbortController();

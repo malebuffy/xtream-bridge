@@ -1,3 +1,4 @@
+import { formatCatchupStart, validTimeZone } from '../catchup.js';
 import { extension, HttpError } from '../upstream.js';
 import { api, array, endpoint, field, lan, list, mediaURL, segment } from './common.js';
 
@@ -22,6 +23,7 @@ export default {
     const account = await request(cfg);
     if (Number(account?.user_info?.auth) !== 1)
       throw new HttpError(502, 'Upstream did not accept the Xtream account');
+    const timezone = validTimeZone(account?.server_info?.timezone);
     const kinds = [['live', 'get_live_categories', 'get_live_streams', 'Live TV']];
     if (cfg.content !== 'live') kinds.push(['movie', 'get_vod_categories', 'get_vod_streams', 'Movies'],
       ['series', 'get_series_categories', 'get_series', 'Series']);
@@ -30,10 +32,13 @@ export default {
       return list(await request(cfg, streams)).filter(row => row.series_id != null || row.stream_id != null).map(row => {
         const key = String(kind === 'series' ? row.series_id : row.stream_id);
         const ext = kind === 'live' ? liveExt(cfg) : extension(row.container_extension);
+        const archive = kind === 'live' && Number(row.tv_archive) === 1;
+        const archiveDays = archive ? Math.max(0, Math.min(365, Math.round(Number(row.tv_archive_duration) || 0))) : 0;
         return {
           key, kind, name: row.name || row.title, category: categories.get(String(row.category_id)) || fallback,
           icon: mediaURL(row.stream_icon || row.cover, cfg.url), plot: row.plot, year: row.year, rating: row.rating,
           epg: row.epg_channel_id, ext, url: kind === 'series' ? undefined : stream(cfg, kind, key, ext),
+          ...(kind === 'live' ? { tvArchive: archive ? 1 : 0, tvArchiveDuration: archiveDays, timezone } : {}),
         };
       });
     }))).flat();
@@ -51,7 +56,14 @@ export default {
   },
   async epg(cfg, item, full, limit) {
     const data = await request(cfg, full ? 'get_simple_data_table' : 'get_short_epg', { stream_id: item.key, limit });
-    return array(data?.epg_listings).map(row => ({ ...row, has_archive: 0 }));
+    return array(data?.epg_listings).map(row => ({ ...row, has_archive: Number(row.has_archive) === 1 ? 1 : 0 }));
+  },
+  timeshift(cfg, item, { start, duration, ext }) {
+    if (!item.tvArchive) throw new HttpError(404, 'This channel has no catch-up archive');
+    const container = ext || item.ext || liveExt(cfg);
+    const stamp = formatCatchupStart(start, item.timezone);
+    return { url: endpoint(cfg.url,
+      `timeshift/${segment(cfg.username)}/${segment(cfg.password)}/${duration}/${stamp}/${segment(item.key)}.${container}`).href };
   },
   guide(cfg) {
     return endpoint(cfg.url, 'xmltv.php', { username: cfg.username, password: cfg.password }).href;

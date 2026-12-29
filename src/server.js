@@ -13,6 +13,7 @@ import { cloudAddons } from './cloud.js';
 import { createRelay } from './relay.js';
 import { createXtream, identifier, json, text } from './xtream-api.js';
 import { createEpg } from './epg.js';
+import { catchupRequest } from './catchup.js';
 
 const assets = new Map([
   ['/admin/', ['index.html', 'text/html; charset=utf-8']],
@@ -241,7 +242,10 @@ export async function createBridge({
       const link = /^\/hls\/([A-Za-z0-9_-]+)$/.exec(path);
       const legacyApi = /^\/player_api\/([^/]+)\/([^/]+)$/.exec(path);
       const stream = /^\/(?:(live|movie|series|art)\/)?([^/]+)\/([^/]+)\/([1-9]\d{0,14})(?:\.[a-zA-Z0-9]{1,8})?$/.exec(path);
-      if (!link && !stream && !legacyApi && !['/player_api.php', '/get.php', '/xmltv.php'].includes(path)) throw missing();
+      const timeshift = /^\/timeshift\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)\/([1-9]\d{0,14})(?:\.([a-zA-Z0-9]{1,8}))?$/.exec(path);
+      const timeshiftPhp = path === '/streaming/timeshift.php' || path === '/timeshift.php';
+      if (!link && !stream && !legacyApi && !timeshift && !timeshiftPhp
+        && !['/player_api.php', '/get.php', '/xmltv.php'].includes(path)) throw missing();
       // Browser-based players can use credentialed URLs; admin sessions remain same-origin.
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges');
@@ -251,7 +255,7 @@ export async function createBridge({
       if (!['GET', 'HEAD'].includes(method)) throw wrongMethod();
       if (link) return await relay.hls(req, res, link[1]);
 
-      const rawCreds = stream?.slice(2, 4) || legacyApi?.slice(1);
+      const rawCreds = stream?.slice(2, 4) || timeshift?.slice(1, 3) || legacyApi?.slice(1);
       const [user, pass] = rawCreds ? rawCreds.map(decodeURIComponent) : [query.get('username'), query.get('password')];
       const account = await auth.player(user, pass, peer(req));
       if (!account) {
@@ -263,6 +267,18 @@ export async function createBridge({
         const row = store.entry(account.id, identifier(id), kind === 'art' ? null : kind === 'series' ? 'episode' : kind);
         if (!row) throw missing();
         return await relay.entry(req, res, account, row, kind === 'art');
+      }
+      if (timeshift || timeshiftPhp) {
+        const start = timeshift ? timeshift[4] : query.get('start');
+        const row = store.entry(account.id, identifier(timeshift ? timeshift[5] : query.get('stream')), 'live');
+        const source = row && store.source(row.source);
+        const adapter = source && adapters.get(source.type);
+        if (!row || !row.data.tvArchive || !adapter?.timeshift) throw missing();
+        const selected = adapter.timeshift(source.config, row.data, catchupRequest({
+          start, duration: timeshift ? timeshift[3] : query.get('duration'), ext: timeshift?.[6],
+          unixStart: Boolean(timeshiftPhp && /^\d{9,12}$/.test(start || '')),
+        }));
+        return await relay.entry(req, res, account, row, false, selected);
       }
       const ctx = { account, base: baseURL(req), user, pass };
       if (path === '/get.php') return xtream.playlist(res, ctx, query);
