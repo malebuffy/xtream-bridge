@@ -1,0 +1,7 @@
+.env
+.git
+.cursor
+data
+node_modules
+test
+*.db*

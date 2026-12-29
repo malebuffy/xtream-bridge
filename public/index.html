@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Xtream Bridge</title>
+  <link rel="stylesheet" href="/admin/styles.css">
+  <script type="module" src="/admin/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div><p class="eyebrow">Media gateway</p><h1>Xtream Bridge</h1></div>
+    <button id="logout" class="quiet" hidden>Sign out</button>
+  </header>
+  <main>
+    <p id="notice" role="status" hidden></p>
+    <section id="sign-in" class="panel narrow" hidden>
+      <h2>Administrator sign-in</h2>
+      <form id="login">
+        <label>Username<input name="username" value="admin" required autocomplete="username"></label>
+        <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+        <button type="submit">Sign in</button>
+      </form>
+    </section>
+    <div id="dashboard" hidden>
+      <p id="dashboard-connection" class="intro" role="status" hidden>Lost connection to the dashboard. Retrying status updates; background jobs may still be running.</p>
+      <p class="intro">Add media sources, then choose which ones each Xtream account can use.</p>
+      <details class="panel playback-settings">
+        <summary>Playback settings</summary>
+        <form id="playback-settings-form">
+          <label>Server-wide playback mode
+            <select name="playbackMode" aria-describedby="playback-settings-help">
+              <option value="direct">Direct play (default)</option>
+              <option value="proxy">Proxy through the bridge</option>
+            </select>
+          </label>
+          <p id="playback-settings-help" class="muted">Direct play: the player downloads video from the source, so this server uses almost no video bandwidth for local or remote players. Proxy: this server downloads the video and sends it to the player. Local players use this server’s local network. Remote players use this server’s download bandwidth from the source and its upload bandwidth to the player.</p>
+          <button type="submit">Save playback settings</button>
+        </form>
+      </details>
+      <div class="columns">
+        <section class="panel">
+          <div class="section-top"><div><p class="eyebrow">01 · Library</p><h2>Sources</h2></div>
+            <button type="button" id="new-source">Add source</button></div>
+          <div id="sources" class="items"></div>
+          <div id="source-editor" class="editor" hidden>
+            <h3 id="source-title">Add a source</h3>
+            <label>Source type<select name="type" form="source-form"></select></label>
+            <details id="cloud" hidden>
+              <summary id="cloud-title">Import add-ons from your account</summary>
+              <p class="muted">Sign-in details are used once to retrieve your add-on list and aren't saved. You choose which add-on provides the catalog.</p>
+              <form id="cloud-form">
+                <label id="profile-label" hidden>Nuvio profile ID<input type="number" name="profile" value="1" min="1" max="6"></label>
+                <label>Email<input type="email" name="email" autocomplete="off"></label>
+                <label>Password<input type="password" name="password" autocomplete="off"></label>
+                <label>Or account token<input type="password" name="token" autocomplete="off"></label>
+                <button type="submit" class="quiet">Retrieve add-ons</button>
+              </form>
+              <div id="cloud-results" hidden></div>
+            </details>
+            <form id="source-form">
+              <label id="source-name-label">Name<input name="name" required maxlength="100" placeholder="Home media"></label>
+              <fieldset id="imported-sources" hidden>
+                <legend>Sources to create</legend>
+                <p class="muted">Each selected add-on gets its own source. They share the catalog and settings below.</p>
+                <div id="imported-source-names"></div>
+              </fieldset>
+              <div id="source-fields"></div>
+              <div class="actions"><button type="submit" id="save-source">Save and sync</button><button type="button" class="quiet" id="cancel-source">Cancel</button></div>
+            </form>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="section-top"><div><p class="eyebrow">02 · Access</p><h2>Xtream accounts</h2></div>
+            <button type="button" id="new-account">Add account</button></div>
+          <div id="accounts" class="items"></div>
+          <form id="account-form" class="editor" hidden>
+            <h3 id="account-title">Create an Xtream account</h3>
+            <label>Username<input name="username" required pattern="[A-Za-z0-9._\-]{1,64}" autocomplete="off"></label>
+            <label id="account-password-label">Password<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password"></label>
+            <button type="button" class="quiet" id="generate">Generate password</button>
+            <label>Expires (optional, local time)<input type="datetime-local" name="expires"></label>
+            <label class="check"><input type="checkbox" name="enabled" checked> Account enabled</label>
+            <fieldset><legend>Accessible sources</legend><div id="grants"></div></fieldset>
+            <div class="actions"><button type="submit">Save account</button><button type="button" class="quiet" id="cancel-account">Cancel</button></div>
+          </form>
+          <div id="connection" class="editor" hidden>
+            <h3>Player connection</h3>
+            <p class="muted">Select “Xtream Codes” in your player and enter these details. Passwords are only shown when set.</p>
+            <label>Server URL<input id="connection-server" readonly></label>
+            <label>Username<input id="connection-user" readonly></label>
+            <label id="connection-password-row">Password<input id="connection-password" readonly></label>
+            <label id="connection-playlist-row">M3U URL<input id="connection-playlist" readonly></label>
+            <button type="button" id="hide-connection" class="quiet">Hide details</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <dialog id="source-confirmation" class="panel" aria-labelledby="source-confirmation-title">
+    <form id="source-confirmation-form">
+      <h2 id="source-confirmation-title">Confirm upstream changes</h2>
+      <p class="muted">Enter the dashboard administrator password to save this change.</p>
+      <p id="source-confirmation-error" role="alert" hidden></p>
+      <label>Administrator password<input name="password" type="password" required maxlength="256" autocomplete="current-password"></label>
+      <div class="actions">
+        <button type="submit">Confirm and save</button>
+        <button type="button" class="quiet" id="cancel-source-confirmation">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
