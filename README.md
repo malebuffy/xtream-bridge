@@ -38,7 +38,7 @@ When editing a source, stored upstream credentials, URLs, and uploaded playlists
 - **Stremio and Nuvio:** Choose **Add source → Stremio add-on** or **Nuvio add-on**. Paste an installed add-on's configured manifest URL, or open **Import add-ons from your account**. The import reads the add-on list once using an email/password or an existing Stremio auth key or Nuvio access token; the cloud sign-in details aren't saved. For Nuvio, select the profile number (1–6). Choose a catalog add-on and check the add-ons you want to import. Each checked add-on gets a separate source that uses the shared catalog, and repeating the same import skips sources that already exist. If nothing is checked, the catalog add-on is imported on its own. For a stream-only add-on, you can enter title IDs manually (`movie:tt0000001`, `series:tt0000002`, `tv:channel-id`, etc., using IDs the add-on recognizes). A title can appear in the catalog even if no configured add-on returns a playable stream for it.
 - **CloudStream:** Choose **Add source → CloudStream**. Enter the base URL of a CloudStream server that already has the plugins installed, plus its password if the server requires one. Leave providers blank to import every provider, or name the ones to use. The bridge reads each provider's home pages and resolves episodes and streams when a player opens a title. If a CloudStream bridge exposes a Stremio add-on, paste that `manifest.json` URL instead. A `repo.json` or `plugins.json` file only lists plugins; it does not run them.
 
-Enable **Allow this source to access local network addresses** for on-LAN services you trust. A VM still needs network reachability to those servers, for example via a private VPN. `localhost` in Docker refers to the app container, and `localhost` on a VM refers to that VM. Use the source PC's reachable address when appropriate.
+Enable **Allow this source to access local network addresses** for on-LAN services you trust. A VM still needs network reachability to those servers, for example via a private VPN. `localhost` on a VM refers to that VM. Use the source PC's reachable address when appropriate.
 
 The bridge supports HTTP(S) media, including HLS, with range support for seeking when the upstream supports it. It does not transcode, convert HLS to MPEG-TS, relay DASH/DRM or torrent/magnet links, run Nuvio JavaScript plugins or CloudStream `.cs3` plugin files itself, record its own TV archive, or provide Plex cloud channels or Jellyfin/Plex Live TV tuners. Catch-up works only for upstream Xtream channels that already have an archive. Stremio/Nuvio watchlists and progress are not imported. Playback still depends on the client supporting the source container and codecs and on upstream account limits. Use content you have permission to share.
 
@@ -46,27 +46,15 @@ The bridge supports HTTP(S) media, including HLS, with range support for seeking
 
 1. Point a DNS name such as `iptv.example.com` at the VM. Install Node.js 24+, NGINX and a certificate for that name.
 2. Copy the project to the VM and run `npm ci`. Create `.env` from `.env.example`, set `ADMIN_PASSWORD`, keep `HOST=127.0.0.1` and `PORT=8080`, and set `PUBLIC_URL=https://iptv.example.com` and `TRUST_PROXY=true`. Run `npm start` under your service manager from the project directory so the app restarts after reboots. Give its service user write access to the data directory.
-3. Install `deploy/nginx.vm.conf` as an NGINX site. Replace the example hostname and certificate paths, then run `sudo nginx -t` and `sudo systemctl reload nginx`. Allow ports 80 and 443 on the VM firewall; don't open the Node port. Open `https://iptv.example.com/admin/`.
+3. Put NGINX in front of `127.0.0.1:8080`, redirect HTTP to HTTPS, and proxy with the original `Host` header. Allow ports 80 and 443 on the VM firewall; don't open the Node port. Open `https://iptv.example.com/admin/`.
 
-The NGINX config disables access logs because Xtream puts player passwords in query strings and playback paths. Keep those URLs out of logs on outer proxies as well. The SQLite database includes upstream URLs/tokens and uploaded playlists; treat it and its backups as secrets. Player passwords are stored as salted hashes. For a consistent offline backup, stop the app before copying its data directory.
-
-### Docker Compose
-
-Create `.env` and set `ADMIN_PASSWORD`, then run:
-
-```sh
-docker compose up -d --build
-```
-
-Compose runs the app behind NGINX at [http://127.0.0.1:8080/admin/](http://127.0.0.1:8080/admin/), with a persistent `bridge-data` volume. No Node installation is needed on the host. For a public VM, keep the Compose port bound to loopback and use `deploy/nginx.vm.conf` with host NGINX terminating HTTPS. Set `PUBLIC_URL` to that HTTPS origin in `.env` before starting Compose. The app port inside Compose isn't published. Change `NGINX_PORT` if port 8080 is occupied, and update the host reverse proxy target if using it.
+Disable NGINX access logs because Xtream puts player passwords in query strings and playback paths. Keep those URLs out of logs on outer proxies as well. The SQLite database includes upstream URLs/tokens and uploaded playlists; treat it and its backups as secrets. Player passwords are stored as salted hashes. For a consistent offline backup, stop the app before copying its data directory.
 
 ## Add a source module
 
-Add a trusted JavaScript module in `src/adapters/`. It is discovered at startup and its field definitions create the dashboard form. The existing M3U and Jellyfin adapters are small examples. Rebuild the image when adding one in Docker.
+Add a trusted JavaScript module in `src/adapters/`. It is discovered at startup and its field definitions create the dashboard form. The existing M3U and Jellyfin adapters are small examples.
 
 - Export a default object with `id`, `label`, `fields`, and `async sync(config, source)`. Field types include text, `url`, `select`, `checkbox`, `number`, `textarea`, and `playlist`. `validate(config)` is optional; use it for rules that involve more than one field.
 - `sync` returns entries with `kind` (`live`, `movie`, `series`, or `episode`), a **stable** upstream `key`, `name`, and `category`. Playable entries can set `url` and `ext`; artwork uses `icon`. Episodes have `parent` (the series key), `season`, and `episode`.
 - Optional hooks: `episodes(config, series)` loads episodes on demand, `resolve(config, item)` returns `{ url, headers }` for URLs that need to be resolved at playback, `timeshift(config, item, { start, duration, ext })` returns a catch-up `{ url }` for archive channels, `requestOptions(config, url, purpose)` supplies origin-scoped upstream headers, `guide(config, item)` supplies an XMLTV URL, and `epg(config, item, full, limit)` supplies Xtream-style listings. Use `src/upstream.js` for outbound HTTP.
 - The bridge assigns persistent numeric Xtream IDs, handles authentication and source grants, and relays playback. Adapters do not implement player endpoints.
-
-Run `npm test` for local tests covering account grants and revocation, catalogs, persistence, M3U/EPG, byte ranges, nested HLS, and every bundled adapter against test fixtures.
