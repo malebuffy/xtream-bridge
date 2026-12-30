@@ -29,7 +29,7 @@ export function configFor(adapter, payload) {
     } else {
       const str = typeof value === 'string' ? (['playlist', 'textarea'].includes(type) ? value : value.trim()) : '';
       if (required && !str) throw new HttpError(400, `${label} is required`);
-      const limit = type === 'playlist' ? 8 * 1024 * 1024 : type === 'textarea' ? 64 * 1024 : 8192;
+      const limit = type === 'playlist' ? 32 * 1024 * 1024 : type === 'textarea' ? 64 * 1024 : 8192;
       if (str.length > limit) throw new HttpError(400, `${label} is too long`);
       config[key] = str && type === 'url' ? webURL(str).href : str;
     }

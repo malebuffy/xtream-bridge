@@ -21,7 +21,7 @@ const assets = new Map([
   ['/admin/state-polling.js', ['state-polling.js', 'text/javascript; charset=utf-8']],
   ['/admin/styles.css', ['styles.css', 'text/css; charset=utf-8']],
 ].map(([route, [file, type]]) => [route, [readFileSync(new URL(`../public/${file}`, import.meta.url)), type]]));
-const bodyLimit = 12 * 1024 * 1024;
+const bodyLimit = 40 * 1024 * 1024;
 const missing = () => new HttpError(404, 'Not found');
 const wrongMethod = () => new HttpError(405, 'Method not allowed');
 

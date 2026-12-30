@@ -14,6 +14,7 @@ const confirmationDialog = $('source-confirmation'), confirmationForm = $('sourc
 const cloudProviders = { stremio: 'Stremio', nuvio: 'Nuvio' };
 let state, csrf, currentSource, currentAccount, cloudRequest, importedName, pendingConfirmation;
 let importDrafts = [];
+let playlistRead = Promise.resolve();
 const named = (form, name) => form.elements.namedItem(name);
 const sourceChoice = () => named(sourceForm, 'type').value.split(':');
 
@@ -186,7 +187,14 @@ function initTypeOptions(source) {
   list.disabled = Boolean(source?.id);
 }
 
+async function readPlaylistFile(file, input) {
+  if (!file?.files[0] || !input || input.disabled) return;
+  if (file.files[0].size > 32 * 1024 * 1024) throw new Error('Choose an M3U file smaller than 32 MB, or use a playlist URL.');
+  input.value = await file.files[0].text();
+}
+
 function renderFields(values = {}, storedSecrets = []) {
+  playlistRead = Promise.resolve();
   const [type] = sourceChoice();
   const adapter = state.adapters.find(a => a.id === type);
   const rows = adapter.fields.map(schema => {
@@ -223,13 +231,12 @@ function renderFields(values = {}, storedSecrets = []) {
       const fileLabel = el('label', 'Upload an M3U file (or paste its contents below)');
       file.type = 'file';
       file.accept = '.m3u,.m3u8,text/plain,audio/x-mpegurl,application/vnd.apple.mpegurl';
-      file.addEventListener('change', () => perform(async () => {
-        if (!file.files[0]) return;
-        if (file.files[0].size > 8 * 1024 * 1024) throw new Error('Choose an M3U file smaller than 8 MB, or use a playlist URL.');
-        const content = await file.files[0].text();
-        if (!input.disabled) input.value = content;
-        file.value = '';
-      }));
+      file.addEventListener('change', () => {
+        const save = $('save-source');
+        save.disabled = true;
+        playlistRead = readPlaylistFile(file, input).finally(() => { save.disabled = false; });
+        void perform(() => playlistRead);
+      });
       fileLabel.append(file);
       controls.unshift(fileLabel);
     }
@@ -466,6 +473,9 @@ sourceForm.addEventListener('submit', event => {
     const [type] = sourceChoice();
     const adapter = state.adapters.find(item => item.id === type);
     const id = currentSource?.id;
+    await playlistRead;
+    const playlistFile = sourceForm.querySelector('#source-fields input[type=file]');
+    await readPlaylistFile(playlistFile, named(sourceForm, 'config-playlist'));
     const config = Object.fromEntries(adapter.fields.flatMap(({ key, type, writeOnly }) => {
       const input = named(sourceForm, `config-${key}`);
       if (id && writeOnly) {
