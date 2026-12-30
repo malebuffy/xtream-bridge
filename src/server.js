@@ -11,6 +11,7 @@ import { createCatalog, safeMessage } from './catalog.js';
 import { createPlaybackChecks } from './playback-checks.js';
 import { cloudAddons } from './cloud.js';
 import { createRelay } from './relay.js';
+import { closeTorrents } from './torrents.js';
 import { createXtream, identifier, json, text } from './xtream-api.js';
 import { createEpg } from './epg.js';
 import { catchupRequest } from './catchup.js';
@@ -296,9 +297,13 @@ export async function createBridge({
   return {
     server, store, catalog, checks,
     async close() {
-      if (server.listening) await new Promise(resolve => server.close(resolve));
+      if (server.listening) {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+      }
       await checks.close();
       await catalog.close();
+      await closeTorrents();
       store.close();
     },
   };

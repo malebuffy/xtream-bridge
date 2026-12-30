@@ -1,6 +1,7 @@
 import { fetchJSON, HttpError, webURL } from '../upstream.js';
 import addon from './addon.js';
 import { array, endpoint, field, lan, mediaURL, options, segment } from './common.js';
+import { torrentFromStream } from '../torrent-id.js';
 
 const movieTypes = new Set(['Movie', 'AnimeMovie', 'Documentary', 'Torrent']);
 const seriesTypes = new Set(['TvSeries', 'Cartoon', 'Anime', 'OVA', 'AsianDrama']);
@@ -99,8 +100,11 @@ async function links(cfg, provider, data, signal) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data, isCasting: false }),
   });
   return rows(response).flatMap(row => {
-    const url = mediaURL(typeof row === 'string' ? row : row?.url);
-    return url ? [{ url, headers: typeof row === 'string' ? {} : safeHeaders(row) }] : [];
+    const value = typeof row === 'string' ? row : row?.url;
+    const url = mediaURL(value);
+    if (url) return [{ url, headers: typeof row === 'string' ? {} : safeHeaders(row) }];
+    const torrent = torrentFromStream(typeof row === 'string' ? { url: row } : row);
+    return torrent ? [{ torrent, url: torrent.magnet }] : [];
   });
 }
 

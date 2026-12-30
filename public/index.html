@@ -34,7 +34,7 @@
               <option value="proxy">Proxy through the bridge</option>
             </select>
           </label>
-          <p id="playback-settings-help" class="muted">Direct play: the player downloads video from the source, so this server uses almost no video bandwidth for local or remote players. Proxy: this server downloads the video and sends it to the player. Local players use this server’s local network. Remote players use this server’s download bandwidth from the source and its upload bandwidth to the player.</p>
+          <p id="playback-settings-help" class="muted">Direct play: the player downloads video from the source, so this server uses almost no video bandwidth for local or remote players. Proxy: this server downloads the video and sends it to the player. Local players use this server’s local network. Remote players use this server’s download bandwidth from the source and its upload bandwidth to the player. Torrent and magnet streams play only in Proxy mode; the bridge downloads them and transcodes with ffmpeg.</p>
           <button type="submit">Save playback settings</button>
         </form>
       </details>

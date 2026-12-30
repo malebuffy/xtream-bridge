@@ -31,7 +31,9 @@ export function configFor(adapter, payload) {
       if (required && !str) throw new HttpError(400, `${label} is required`);
       const limit = type === 'playlist' ? 32 * 1024 * 1024 : type === 'textarea' ? 64 * 1024 : 8192;
       if (str.length > limit) throw new HttpError(400, `${label} is too long`);
-      config[key] = str && type === 'url' ? webURL(str).href : str;
+      config[key] = str && type === 'url'
+        ? (adapter.id === 'm3u' && /^magnet:\?/i.test(str) ? str : webURL(str).href)
+        : str;
     }
   }
   adapter.validate?.(config);

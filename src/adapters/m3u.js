@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import { fetchText, HttpError, urlExtension } from '../upstream.js';
 import { field, lan, mediaURL, options } from './common.js';
+import { parseTorrentRef } from '../torrent-id.js';
+
+function playableURL(value, base) {
+  const torrent = parseTorrentRef(value);
+  if (torrent) return torrent.magnet;
+  return mediaURL(value, base);
+}
 
 const movieExt = new Set(['mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v']);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -87,14 +94,15 @@ export function parseM3U(text, base, mode = 'live') {
     } else if (line.startsWith('#EXTGRP:') && info) {
       info.attrs['group-title'] ||= line.slice(8).trim();
     } else if (line && !line.startsWith('#')) {
-      const url = mediaURL(line, base);
+      const url = playableURL(line, base);
       if (url) {
         const attrs = info?.attrs || {};
-        const ext = urlExtension(url, 'ts');
+        const torrent = parseTorrentRef(url);
+        const ext = torrent ? 'ts' : urlExtension(url, 'ts');
         const name = info?.title || 'Untitled stream';
         const parsed = parseEpisodeTitle(name);
         const kind = mode === 'auto'
-          ? (parsed ? 'series' : movieExt.has(ext) ? 'movie' : 'live')
+          ? (parsed ? 'series' : torrent || movieExt.has(ext) ? 'movie' : 'live')
           : mode;
         const category = attrs['group-title'] || (kind === 'live' ? 'Live TV' : kind === 'series' ? 'Series' : 'Movies');
         const epg = attrs['tvg-id'];
@@ -130,8 +138,11 @@ export default {
       throw new HttpError(400, 'Provide a URL or upload an M3U file');
   },
   async sync(cfg, source) {
-    if (cfg.input === 'channel') return [{ kind: 'live', key: 'channel', name: source.name, category: 'Live TV',
-      ext: urlExtension(cfg.url, 'ts'), url: cfg.url }];
+    if (cfg.input === 'channel') {
+      const torrent = parseTorrentRef(cfg.url);
+      return [{ kind: 'live', key: 'channel', name: source.name, category: 'Live TV',
+        ext: torrent ? 'ts' : urlExtension(cfg.url, 'ts'), url: torrent?.magnet || cfg.url }];
+    }
     const { text, url } = cfg.playlist ? { text: cfg.playlist, url: cfg.url || undefined }
       : await fetchText(cfg.url, options(cfg));
     const items = parseM3U(text, url, cfg.mode);

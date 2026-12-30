@@ -1,5 +1,6 @@
 import { fetchJSON, HttpError, webURL } from '../upstream.js';
 import { array, field, lan, list, mediaURL, options, segment } from './common.js';
+import { torrentFromStream } from '../torrent-id.js';
 
 const kinds = { movie: 'movie', series: 'series', tv: 'live', channel: 'live' };
 const fallback = { movie: 'Movies', series: 'Series', live: 'Live TV' };
@@ -124,13 +125,15 @@ export default {
         for (const row of array(response?.streams)) {
           const direct = mediaURL(row?.url);
           if (direct) yield { url: direct, headers: allowedHeaders(row.behaviorHints) };
+          const torrent = torrentFromStream(row);
+          if (torrent) yield { torrent, url: torrent.magnet };
         }
       } catch (error) { onLookupError?.(error); }
     }
   },
   async resolve(cfg, item, signal) {
     for await (const candidate of this.playbackCandidates(cfg, item, signal)) return candidate;
-    throw new HttpError(502, 'No configured add-on returned a direct HTTP(S) stream for this title');
+    throw new HttpError(502, 'No configured add-on returned a playable HTTP(S) or torrent stream for this title');
   },
 };
 

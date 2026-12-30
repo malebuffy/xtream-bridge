@@ -103,7 +103,7 @@ export async function upstream(input, {
   }
 }
 
-export async function readText(body, limit = 32 * 1024 * 1024, status = 502) {
+export async function readBuffer(body, limit = 32 * 1024 * 1024, status = 502) {
   const chunks = [];
   let size = 0;
   for await (const chunk of body) {
@@ -111,7 +111,11 @@ export async function readText(body, limit = 32 * 1024 * 1024, status = 502) {
     if (size > limit) throw new HttpError(status, 'Input exceeds the size limit');
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, '');
+  return Buffer.concat(chunks);
+}
+
+export async function readText(body, limit = 32 * 1024 * 1024, status = 502) {
+  return (await readBuffer(body, limit, status)).toString('utf8').replace(/^\uFEFF/, '');
 }
 
 export async function resultText(result, limit, body = result.body) {
@@ -141,6 +145,17 @@ export async function fetchText(url, options = {}) {
 export async function fetchJSON(url, options) {
   const { text } = await fetchText(url, options);
   try { return JSON.parse(text); } catch { throw new HttpError(502, 'Upstream did not return valid JSON'); }
+}
+
+export async function fetchBuffer(url, options = {}) {
+  const result = await upstream(url, { signal: AbortSignal.timeout(45_000), ...options });
+  if (result.status < 200 || result.status >= 300) {
+    result.body.destroy();
+    const error = new HttpError(502, `Upstream returned HTTP ${result.status}`);
+    error.upstreamStatus = result.status;
+    throw error;
+  }
+  return readBuffer(result.body, options.limit ?? 8 * 1024 * 1024);
 }
 
 export const extension = (value, fallback = 'mp4') => {

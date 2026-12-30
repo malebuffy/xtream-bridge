@@ -1,9 +1,13 @@
+import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { activeAccount, token } from './auth.js';
 import { allowedTargets, HttpError, resultText, upstream, webURL } from './upstream.js';
 import { isDocument, mediaOptions, mimeType, needsHeaders, probeMedia } from './media-probe.js';
+import { torrentFromCandidate } from './torrent-id.js';
+import { acquireTorrent, serveTorrentFile } from './torrents.js';
+import { ffmpegPath, firstChunk, transcodeToMpegTs } from './transcode.js';
 
 const hlsType = 'application/vnd.apple.mpegurl';
 const hlsTypes = new Set([hlsType, 'application/x-mpegurl', 'audio/mpegurl', 'audio/x-mpegurl']);
@@ -14,10 +18,14 @@ const mediaTypes = { mp4: 'video/mp4', m4v: 'video/mp4', ts: 'video/mp2t', mkv: 
 const mediaTypeFor = ext => Object.hasOwn(mediaTypes, ext) ? mediaTypes[ext] : undefined;
 const hash = value => createHash('sha256').update(value).digest('hex');
 const maxTokens = 50_000, lifetime = 6 * 60 * 60_000;
-const playbackDeadlineMs = 20_000, candidateStartupMs = 5000, maxCandidates = 5;
+const playbackDeadlineMs = 45_000, candidateStartupMs = 5000, torrentStartupMs = 45_000, maxCandidates = 5;
 
 class DirectHeadersRequired extends HttpError {
   constructor() { super(502, 'This stream needs custom request headers and cannot play in Direct play mode'); }
+}
+
+class DirectTorrentUnsupported extends HttpError {
+  constructor() { super(502, 'Torrent streams need Proxy playback mode'); }
 }
 
 export function rewriteHLS(text, origin, link) {
@@ -146,7 +154,36 @@ export function createRelay(store, adapters) {
       const direct = !art && store.playbackMode() === 'direct';
       const verifiedSource = !art && !override && !entry.data.url && store.isPlaybackFiltered(entry.source);
       const verifyOnResolve = direct && verifiedSource;
+      const sendTorrent = async (selected, startupMs, signal) => {
+        if (direct) throw new DirectTorrentUnsupported();
+        ffmpegPath();
+        if (req.method === 'HEAD') return res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end();
+        const abort = new AbortController();
+        const onClose = () => abort.abort();
+        res.once('close', onClose);
+        const combined = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
+        let handle, served;
+        try {
+          handle = await acquireTorrent(torrentFromCandidate(selected), combined, { allowPrivate: source.config.allowPrivate });
+          checkAvailable();
+          served = await serveTorrentFile(handle.file);
+          const output = transcodeToMpegTs(served.url, combined);
+          const { first, rest } = await firstChunk(output, combined, startupMs ?? torrentStartupMs);
+          res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+          res.write(first);
+          for (let next = await rest.next(); !next.done; next = await rest.next()) {
+            if (res.destroyed) break;
+            if (!res.write(next.value)) await once(res, 'drain');
+          }
+          if (!res.destroyed) res.end();
+        } finally {
+          await served?.close();
+          handle?.release();
+          res.off('close', onClose);
+        }
+      };
       const send = async (selected, startupMs, signal) => {
+        if (!art && torrentFromCandidate(selected)) return sendTorrent(selected, startupMs, signal);
         const url = webURL(selected.url);
         const headers = selected.headers || {};
         if (direct) {
@@ -161,8 +198,8 @@ export function createRelay(store, adapters) {
           sourceVersion: source.version, headerOrigin: url.origin, headers };
         return relay(req, res, source, ctx, url, art ? 'art' : 'media', entry.data.ext, startupMs);
       };
-      let selected = override || { url: art ? entry.data.icon : entry.data.url };
-      if (!selected.url && !art && (direct || verifiedSource || entry.kind === 'episode') && adapter?.playbackCandidates) {
+      let selected = override || (art ? { url: entry.data.icon } : { url: entry.data.url, torrent: entry.data.torrent });
+      if (!selected.url && !selected.torrent && !art && (direct || verifiedSource || entry.kind === 'episode') && adapter?.playbackCandidates) {
         const deadline = Date.now() + playbackDeadlineMs;
         const client = new AbortController();
         const onClose = () => client.abort();
@@ -174,10 +211,11 @@ export function createRelay(store, adapters) {
             const remaining = deadline - Date.now();
             if (res.destroyed || remaining <= 0) break;
             checkAvailable();
-            try { return await send(candidate, Math.min(remaining, candidateStartupMs), signal); }
+            const torrent = torrentFromCandidate(candidate);
+            try { return await send(candidate, Math.min(remaining, torrent ? torrentStartupMs : candidateStartupMs), signal); }
             catch (error) {
               if (res.headersSent || res.destroyed) throw error;
-              if (error instanceof DirectHeadersRequired) {
+              if (error instanceof DirectHeadersRequired || error instanceof DirectTorrentUnsupported) {
                 failure ??= error;
               } else {
                 failure = error;
@@ -187,10 +225,10 @@ export function createRelay(store, adapters) {
           }
         } finally { res.off('close', onClose); }
         if (failure) throw failure;
-        throw new HttpError(502, 'No configured add-on returned a direct HTTP(S) stream for this title');
+        throw new HttpError(502, 'No configured add-on returned a playable HTTP(S) or torrent stream for this title');
       }
-      if (!selected.url && !art && adapter?.resolve) selected = await adapter.resolve(source.config, entry.data);
-      if (!selected.url) throw new HttpError(404, art ? 'No artwork' : 'No playable media');
+      if (!selected.url && !selected.torrent && !art && adapter?.resolve) selected = await adapter.resolve(source.config, entry.data);
+      if (!selected.url && !selected.torrent) throw new HttpError(404, art ? 'No artwork' : 'No playable media');
       checkAvailable();
       return send(selected);
     },

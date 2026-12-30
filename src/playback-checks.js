@@ -30,7 +30,7 @@ async function scan(store, adapters, job) {
     let result;
     try {
       result = await checkPlaybackItem(adapter, source.config, item, report.mode,
-        AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
+        AbortSignal.any([signal, AbortSignal.timeout(25_000)]));
     } catch { result = { status: 'unverified' }; }
     if (signal.aborted) return;
     report[result.status]++;

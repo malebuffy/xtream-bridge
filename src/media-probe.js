@@ -1,4 +1,6 @@
 import { upstream, webURL } from './upstream.js';
+import { torrentFromCandidate } from './torrent-id.js';
+import { probeTorrent } from './torrents.js';
 
 export const mimeType = headers => headers['content-type']?.split(';')[0].trim().toLowerCase();
 export const isDocument = mime => mime === 'text/html' || mime?.includes('xml') || mime?.includes('json');
@@ -18,7 +20,7 @@ export async function probeMedia(url, options, headers, signal) {
 export async function checkPlaybackItem(adapter, config, item, mode, signal) {
   let attempts = 0, uncertain = false, lookupBlock, sawCandidate = false;
   async function* candidates() {
-    if (item.url) yield { url: item.url };
+    if (item.torrent || item.url) yield { url: item.url, torrent: item.torrent };
     else if (adapter.playbackCandidates)
       yield* adapter.playbackCandidates(config, item, signal, error => {
         uncertain = true;
@@ -30,6 +32,16 @@ export async function checkPlaybackItem(adapter, config, item, mode, signal) {
   for await (const candidate of candidates()) {
     sawCandidate = true;
     if (signal.aborted) return { status: 'unverified' };
+    const torrent = torrentFromCandidate(candidate);
+    if (torrent) {
+      if (mode === 'direct') continue;
+      try {
+        if (await probeTorrent(torrent, AbortSignal.any([signal, AbortSignal.timeout(20_000)]), { allowPrivate: config.allowPrivate }))
+          return { status: 'reachable' };
+      } catch { uncertain = true; }
+      if (++attempts >= 5) break;
+      continue;
+    }
     const url = webURL(candidate.url);
     const opts = mediaOptions(adapter, config, url.href);
     if (mode === 'direct' && needsHeaders(opts, candidate.headers)) continue;

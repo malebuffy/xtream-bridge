@@ -262,6 +262,9 @@ function renderFields(values = {}, storedSecrets = []) {
   if (adapter.id === 'cloudstream') rows.push(el('p',
     'Enter the URL of a running CloudStream server, or the manifest.json URL of a Stremio-compatible CloudStream bridge. A repository of .cs3 plugin files cannot be run here; install those plugins in the CloudStream server first.',
     'muted'));
+  if (adapter.id === 'torrent') rows.push(el('p',
+    'Torrent playback works only in Proxy mode. The bridge downloads the selected file and transcodes it to MPEG-TS with ffmpeg. Direct play cannot send magnet links to Xtream players.',
+    'muted'));
   $('source-fields').replaceChildren(...rows);
 }
 
